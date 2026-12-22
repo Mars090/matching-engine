@@ -3,7 +3,9 @@ package io.github.mars090.engine;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalLong;
 import java.util.TreeMap;
 
@@ -12,21 +14,33 @@ public final class OrderBook {
 
     private static final class Order {
         final long id;
+        final Side side;
+        final long price;
         long remaining;
 
-        Order(long id, long remaining) {
+        Order(long id, Side side, long price, long remaining) {
             this.id = id;
+            this.side = side;
+            this.price = price;
             this.remaining = remaining;
         }
     }
 
     private final TreeMap<Long, ArrayDeque<Order>> bids = new TreeMap<>(Comparator.reverseOrder());
     private final TreeMap<Long, ArrayDeque<Order>> asks = new TreeMap<>();
+    private final Map<Long, Order> resting = new HashMap<>();
 
-    /** Matches a limit order against the other side, then rests whatever is left. */
+    /**
+     * Matches a limit order against the other side, then rests whatever is left.
+     *
+     * @throws IllegalArgumentException if an order with this id is still in the book
+     */
     public List<Trade> submit(long id, Side side, long price, long quantity) {
         if (price <= 0 || quantity <= 0) {
             throw new IllegalArgumentException("price and quantity must be positive");
+        }
+        if (resting.containsKey(id)) {
+            throw new IllegalArgumentException("order " + id + " is already in the book");
         }
         List<Trade> trades = new ArrayList<>();
         var opposite = levels(side == Side.BUY ? Side.SELL : Side.BUY);
@@ -46,6 +60,7 @@ public final class OrderBook {
             maker.remaining -= filled;
             if (maker.remaining == 0) {
                 queue.remove();
+                resting.remove(maker.id);
                 if (queue.isEmpty()) {
                     opposite.pollFirstEntry();
                 }
@@ -53,9 +68,27 @@ public final class OrderBook {
         }
 
         if (remaining > 0) {
-            levels(side).computeIfAbsent(price, p -> new ArrayDeque<>()).add(new Order(id, remaining));
+            Order order = new Order(id, side, price, remaining);
+            levels(side).computeIfAbsent(price, p -> new ArrayDeque<>()).add(order);
+            resting.put(id, order);
         }
         return trades;
+    }
+
+    /** Removes a resting order. Returns false if it is not in the book, for example because it already filled. */
+    public boolean cancel(long id) {
+        Order order = resting.remove(id);
+        if (order == null) {
+            return false;
+        }
+        var levels = levels(order.side);
+        var queue = levels.get(order.price);
+        // shortcut: scans the whole price level, switch to linked lists when cancels at deep levels get slow
+        queue.remove(order);
+        if (queue.isEmpty()) {
+            levels.remove(order.price);
+        }
+        return true;
     }
 
     public OptionalLong bestPrice(Side side) {

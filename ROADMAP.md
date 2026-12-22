@@ -1,7 +1,7 @@
 # Roadmap
 
 - [x] Limit orders with price-time priority
-- [ ] Cancel by order id, and reject duplicate ids
+- [x] Cancel by order id, and reject duplicate ids
 - [ ] Market and immediate-or-cancel orders
 - [ ] Fill-or-kill and post-only orders
 - [ ] Amend an order: a smaller quantity keeps its place in the queue, any other change loses it

@@ -3,7 +3,9 @@ package io.github.mars090.engine;
 import static io.github.mars090.engine.Side.BUY;
 import static io.github.mars090.engine.Side.SELL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.OptionalLong;
@@ -75,5 +77,71 @@ class OrderBookTest {
     void rejectsNonPositivePriceOrQuantity() {
         assertThrows(IllegalArgumentException.class, () -> book.submit(1, BUY, 0, 1));
         assertThrows(IllegalArgumentException.class, () -> book.submit(1, BUY, 1, 0));
+    }
+
+    @Test
+    void cancelledOrderIsSkippedAndTheRestKeepTheirOrder() {
+        book.submit(1, SELL, 100, 5);
+        book.submit(2, SELL, 100, 5);
+        book.submit(3, SELL, 100, 5);
+
+        assertTrue(book.cancel(2));
+        assertEquals(10, book.quantityAt(SELL, 100));
+        assertEquals(
+                List.of(new Trade(1, 4, 100, 5), new Trade(3, 4, 100, 5)),
+                book.submit(4, BUY, 100, 10));
+    }
+
+    @Test
+    void cancellingTheLastOrderAtAPriceRemovesTheLevel() {
+        book.submit(1, BUY, 100, 5);
+        book.submit(2, BUY, 99, 5);
+
+        assertTrue(book.cancel(1));
+        assertEquals(OptionalLong.of(99), book.bestPrice(BUY));
+        assertEquals(List.of(new Trade(2, 3, 99, 5)), book.submit(3, SELL, 99, 5));
+    }
+
+    @Test
+    void cancelRemovesWhatIsLeftOfAPartlyFilledOrder() {
+        book.submit(1, SELL, 100, 10);
+        book.submit(2, BUY, 100, 4);
+
+        assertTrue(book.cancel(1));
+        assertEquals(OptionalLong.empty(), book.bestPrice(SELL));
+    }
+
+    @Test
+    void cancelReturnsFalseWhenTheOrderIsNotInTheBook() {
+        book.submit(1, SELL, 100, 5);
+        book.submit(2, BUY, 100, 5);
+        book.submit(3, BUY, 90, 5);
+
+        assertFalse(book.cancel(1), "filled while resting");
+        assertFalse(book.cancel(2), "filled on arrival");
+        assertFalse(book.cancel(99), "never submitted");
+        assertTrue(book.cancel(3));
+        assertFalse(book.cancel(3), "already cancelled");
+    }
+
+    @Test
+    void duplicateIdIsRejectedBeforeAnythingTrades() {
+        book.submit(1, BUY, 99, 5);
+        book.submit(2, SELL, 101, 5);
+
+        assertThrows(IllegalArgumentException.class, () -> book.submit(1, BUY, 101, 5));
+        assertEquals(5, book.quantityAt(SELL, 101));
+        assertEquals(5, book.quantityAt(BUY, 99));
+    }
+
+    @Test
+    void idCanBeReusedOnceTheOrderHasLeftTheBook() {
+        book.submit(1, BUY, 99, 5);
+        book.cancel(1);
+        book.submit(1, BUY, 98, 5);
+        book.submit(2, SELL, 98, 5);
+        book.submit(1, BUY, 97, 5);
+
+        assertEquals(OptionalLong.of(97), book.bestPrice(BUY));
     }
 }
