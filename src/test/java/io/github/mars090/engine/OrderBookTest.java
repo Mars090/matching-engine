@@ -144,4 +144,65 @@ class OrderBookTest {
 
         assertEquals(OptionalLong.of(97), book.bestPrice(BUY));
     }
+
+    @Test
+    void iocStopsAtItsLimitAndDropsTheRemainder() {
+        book.submit(1, SELL, 100, 5);
+        book.submit(2, SELL, 102, 5);
+
+        assertEquals(List.of(new Trade(1, 3, 100, 5)), book.submitIoc(3, BUY, 101, 8));
+        assertEquals(OptionalLong.empty(), book.bestPrice(BUY));
+        assertEquals(5, book.quantityAt(SELL, 102));
+        assertFalse(book.cancel(3));
+    }
+
+    @Test
+    void iocThatDoesNotCrossLeavesTheBookUnchanged() {
+        book.submit(1, SELL, 100, 5);
+
+        assertEquals(List.of(), book.submitIoc(2, BUY, 99, 5));
+        assertEquals(OptionalLong.empty(), book.bestPrice(BUY));
+        assertEquals(5, book.quantityAt(SELL, 100));
+    }
+
+    @Test
+    void marketBuyTakesEveryPriceAndDropsTheRemainder() {
+        book.submit(1, SELL, 100, 5);
+        book.submit(2, SELL, Long.MAX_VALUE, 5);
+
+        assertEquals(
+                List.of(new Trade(1, 3, 100, 5), new Trade(2, 3, Long.MAX_VALUE, 5)),
+                book.submitMarket(3, BUY, 12));
+        assertEquals(OptionalLong.empty(), book.bestPrice(SELL));
+        assertEquals(OptionalLong.empty(), book.bestPrice(BUY));
+    }
+
+    @Test
+    void marketSellTakesTheHighestBidFirst() {
+        book.submit(1, BUY, 1, 5);
+        book.submit(2, BUY, 99, 5);
+
+        assertEquals(
+                List.of(new Trade(2, 3, 99, 5), new Trade(1, 3, 1, 2)),
+                book.submitMarket(3, SELL, 7));
+        assertEquals(3, book.quantityAt(BUY, 1));
+    }
+
+    @Test
+    void marketOrderOnAnEmptyBookDoesNothing() {
+        assertEquals(List.of(), book.submitMarket(1, BUY, 5));
+        assertEquals(List.of(), book.submitMarket(1, SELL, 5));
+        assertEquals(OptionalLong.empty(), book.bestPrice(BUY));
+        assertEquals(OptionalLong.empty(), book.bestPrice(SELL));
+    }
+
+    @Test
+    void iocAndMarketOrdersAreValidatedLikeLimitOrders() {
+        book.submit(1, SELL, 100, 5);
+
+        assertThrows(IllegalArgumentException.class, () -> book.submitIoc(1, BUY, 100, 5));
+        assertThrows(IllegalArgumentException.class, () -> book.submitMarket(1, BUY, 5));
+        assertThrows(IllegalArgumentException.class, () -> book.submitMarket(2, BUY, 0));
+        assertEquals(5, book.quantityAt(SELL, 100));
+    }
 }

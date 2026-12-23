@@ -2,7 +2,7 @@
 
 - [x] Limit orders with price-time priority
 - [x] Cancel by order id, and reject duplicate ids
-- [ ] Market and immediate-or-cancel orders
+- [x] Market and immediate-or-cancel orders
 - [ ] Fill-or-kill and post-only orders
 - [ ] Amend an order: a smaller quantity keeps its place in the queue, any other change loses it
 - [ ] Randomised test that compares the book with a slow, obvious reference version

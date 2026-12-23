@@ -2,7 +2,7 @@
 
 A limit order book and matching engine in Java 21. It takes buy and sell orders for one symbol, matches them by price and then by arrival time, and reports the trades.
 
-I'm building this in stages. Limit orders and cancels work today. Next come more order types, a replay of Nasdaq ITCH market data, and latency and throughput benchmarks. [ROADMAP.md](ROADMAP.md) has the full list.
+I'm building this in stages. Limit, market and immediate-or-cancel orders work today, and so do cancels. Next come more order types, a replay of Nasdaq ITCH market data, and latency and throughput benchmarks. [ROADMAP.md](ROADMAP.md) has the full list.
 
 ## Example
 
@@ -17,14 +17,20 @@ book.submit(3, Side.BUY, 10050, 60);
 
 book.cancel(1); // true
 book.cancel(2); // false, it already filled
+
+book.submit(4, Side.SELL, 10051, 30);
+book.submitIoc(5, Side.BUY, 10050, 10); // [], nothing for sale at 10050 or less
+book.submitMarket(6, Side.BUY, 50);
+// Trade[makerId=4, takerId=6, price=10051, quantity=30]
 ```
 
-Order 2 fills first because it has the lower price. The 80 left on order 1 stays in the book until the cancel removes it.
+Order 2 fills first because it has the lower price. The 80 left on order 1 stays in the book until the cancel removes it. Order 6 asks for 50 but only 30 are for sale, so the other 20 are dropped.
 
 ## How it works
 
 - Each side is a `TreeMap` from price to a FIFO queue of orders, with the best price first.
 - A trade happens at the resting order's price, so an aggressive buyer can pay less than their limit.
+- An immediate-or-cancel order drops whatever it can't fill straight away. A market order is the same thing with the worst legal price as its limit, so both use the limit order matching code.
 - Prices are whole ticks stored in a `long`. Floating point can't represent 100.10 exactly, and rounding error could split one price into two levels.
 - A `HashMap` from order id to resting order lets a cancel go straight to the right price level. It then scans that level's queue for the order.
 - Submitting an id that is still in the book throws an exception before any matching happens. An id can be used again once its order has filled or been cancelled.

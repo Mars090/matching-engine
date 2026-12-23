@@ -36,6 +36,29 @@ public final class OrderBook {
      * @throws IllegalArgumentException if an order with this id is still in the book
      */
     public List<Trade> submit(long id, Side side, long price, long quantity) {
+        return submit(id, side, price, quantity, true);
+    }
+
+    /**
+     * Immediate-or-cancel: matches like a limit order, then drops whatever is left instead of resting it.
+     *
+     * @throws IllegalArgumentException if an order with this id is still in the book
+     */
+    public List<Trade> submitIoc(long id, Side side, long price, long quantity) {
+        return submit(id, side, price, quantity, false);
+    }
+
+    /**
+     * Trades at the best prices available until filled or the other side is empty. Never rests.
+     *
+     * @throws IllegalArgumentException if an order with this id is still in the book
+     */
+    public List<Trade> submitMarket(long id, Side side, long quantity) {
+        // the worst legal price for each side, so the limit check never stops it
+        return submitIoc(id, side, side == Side.BUY ? Long.MAX_VALUE : 1, quantity);
+    }
+
+    private List<Trade> submit(long id, Side side, long price, long quantity, boolean restRemainder) {
         if (price <= 0 || quantity <= 0) {
             throw new IllegalArgumentException("price and quantity must be positive");
         }
@@ -67,7 +90,7 @@ public final class OrderBook {
             }
         }
 
-        if (remaining > 0) {
+        if (remaining > 0 && restRemainder) {
             Order order = new Order(id, side, price, remaining);
             levels(side).computeIfAbsent(price, p -> new ArrayDeque<>()).add(order);
             resting.put(id, order);
