@@ -205,4 +205,68 @@ class OrderBookTest {
         assertThrows(IllegalArgumentException.class, () -> book.submitMarket(2, BUY, 0));
         assertEquals(5, book.quantityAt(SELL, 100));
     }
+
+    @Test
+    void fokFillsCompletelyAcrossLevels() {
+        book.submit(1, SELL, 100, 5);
+        book.submit(2, SELL, 101, 5);
+
+        assertEquals(
+                List.of(new Trade(1, 3, 100, 5), new Trade(2, 3, 101, 5)),
+                book.submitFok(3, BUY, 101, 10));
+        assertEquals(OptionalLong.empty(), book.bestPrice(SELL));
+    }
+
+    @Test
+    void fokThatCannotFillCompletelyLeavesTheBookUnchanged() {
+        book.submit(1, BUY, 100, 5);
+        book.submit(2, BUY, 99, 5);
+        book.submit(3, BUY, 98, 5);
+
+        assertEquals(List.of(), book.submitFok(4, SELL, 99, 11));
+        assertEquals(5, book.quantityAt(BUY, 100));
+        assertEquals(5, book.quantityAt(BUY, 99));
+        assertEquals(OptionalLong.empty(), book.bestPrice(SELL));
+    }
+
+    @Test
+    void fokCountsLevelsThatAddUpToMoreThanALong() {
+        book.submit(1, SELL, 100, 1);
+        book.submit(2, SELL, 101, Long.MAX_VALUE);
+
+        assertEquals(
+                List.of(new Trade(1, 3, 100, 1), new Trade(2, 3, 101, Long.MAX_VALUE - 1)),
+                book.submitFok(3, BUY, 101, Long.MAX_VALUE));
+        assertEquals(1, book.quantityAt(SELL, 101));
+    }
+
+    @Test
+    void postOnlyRestsWhenItDoesNotCross() {
+        book.submit(1, SELL, 101, 5);
+
+        assertTrue(book.submitPostOnly(2, BUY, 100, 5));
+        assertEquals(List.of(new Trade(2, 3, 100, 5)), book.submit(3, SELL, 100, 5));
+    }
+
+    @Test
+    void postOnlyIsRejectedWhenItWouldTrade() {
+        book.submit(1, SELL, 101, 5);
+        book.submit(2, BUY, 99, 5);
+
+        assertFalse(book.submitPostOnly(3, BUY, 101, 10));
+        assertFalse(book.submitPostOnly(3, SELL, 98, 10));
+        assertEquals(5, book.quantityAt(SELL, 101));
+        assertEquals(5, book.quantityAt(BUY, 99));
+        assertFalse(book.cancel(3));
+    }
+
+    @Test
+    void fokAndPostOnlyOrdersAreValidatedEvenWhenTheyWouldDoNothing() {
+        book.submit(1, SELL, 100, 5);
+
+        assertThrows(IllegalArgumentException.class, () -> book.submitFok(1, BUY, 99, 5));
+        assertThrows(IllegalArgumentException.class, () -> book.submitFok(2, BUY, 99, 0));
+        assertThrows(IllegalArgumentException.class, () -> book.submitPostOnly(1, BUY, 100, 5));
+        assertThrows(IllegalArgumentException.class, () -> book.submitPostOnly(2, BUY, 100, 0));
+    }
 }

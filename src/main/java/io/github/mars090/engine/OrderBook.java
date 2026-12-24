@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.OptionalLong;
 import java.util.TreeMap;
 
@@ -58,13 +59,60 @@ public final class OrderBook {
         return submitIoc(id, side, side == Side.BUY ? Long.MAX_VALUE : 1, quantity);
     }
 
-    private List<Trade> submit(long id, Side side, long price, long quantity, boolean restRemainder) {
+    /**
+     * Fill-or-kill: trades the whole quantity at this price or better, or does nothing and returns no trades.
+     *
+     * @throws IllegalArgumentException if an order with this id is still in the book
+     */
+    public List<Trade> submitFok(long id, Side side, long price, long quantity) {
+        validate(id, price, quantity);
+        return canFill(side, price, quantity) ? submitIoc(id, side, price, quantity) : List.of();
+    }
+
+    /**
+     * Rests the whole order, or returns false and does nothing if any of it would trade straight away.
+     *
+     * @throws IllegalArgumentException if an order with this id is still in the book
+     */
+    public boolean submitPostOnly(long id, Side side, long price, long quantity) {
+        validate(id, price, quantity);
+        if (!crossing(side, price).isEmpty()) {
+            return false;
+        }
+        submit(id, side, price, quantity);
+        return true;
+    }
+
+    private boolean canFill(Side side, long price, long quantity) {
+        // counts down from quantity because adding up the level sizes could overflow a long
+        long needed = quantity;
+        for (var queue : crossing(side, price).values()) {
+            for (Order maker : queue) {
+                needed -= maker.remaining;
+                if (needed <= 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** The levels an order at this price could trade with, best first. */
+    private NavigableMap<Long, ArrayDeque<Order>> crossing(Side side, long price) {
+        return levels(side == Side.BUY ? Side.SELL : Side.BUY).headMap(price, true);
+    }
+
+    private void validate(long id, long price, long quantity) {
         if (price <= 0 || quantity <= 0) {
             throw new IllegalArgumentException("price and quantity must be positive");
         }
         if (resting.containsKey(id)) {
             throw new IllegalArgumentException("order " + id + " is already in the book");
         }
+    }
+
+    private List<Trade> submit(long id, Side side, long price, long quantity, boolean restRemainder) {
+        validate(id, price, quantity);
         List<Trade> trades = new ArrayList<>();
         var opposite = levels(side == Side.BUY ? Side.SELL : Side.BUY);
         long remaining = quantity;
