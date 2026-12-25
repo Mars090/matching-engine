@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.TreeMap;
 
@@ -102,10 +103,14 @@ public final class OrderBook {
         return levels(side == Side.BUY ? Side.SELL : Side.BUY).headMap(price, true);
     }
 
-    private void validate(long id, long price, long quantity) {
+    private static void requirePositive(long price, long quantity) {
         if (price <= 0 || quantity <= 0) {
             throw new IllegalArgumentException("price and quantity must be positive");
         }
+    }
+
+    private void validate(long id, long price, long quantity) {
+        requirePositive(price, quantity);
         if (resting.containsKey(id)) {
             throw new IllegalArgumentException("order " + id + " is already in the book");
         }
@@ -160,6 +165,27 @@ public final class OrderBook {
             levels.remove(order.price);
         }
         return true;
+    }
+
+    /**
+     * Changes the price and unfilled quantity of a resting order. Lowering only the quantity keeps its place in the
+     * queue. A new price or a larger quantity sends it in again as a limit order, so it can trade straight away.
+     *
+     * @return the trades it caused, or empty if the order is not in the book, for example because it already filled
+     */
+    public Optional<List<Trade>> amend(long id, long price, long quantity) {
+        // checked before the cancel below, so a bad amend can't lose the order
+        requirePositive(price, quantity);
+        Order order = resting.get(id);
+        if (order == null) {
+            return Optional.empty();
+        }
+        if (price == order.price && quantity <= order.remaining) {
+            order.remaining = quantity;
+            return Optional.of(List.of());
+        }
+        cancel(id);
+        return Optional.of(submit(id, order.side, price, quantity));
     }
 
     public OptionalLong bestPrice(Side side) {

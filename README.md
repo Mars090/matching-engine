@@ -2,7 +2,7 @@
 
 A limit order book and matching engine in Java 21. It takes buy and sell orders for one symbol, matches them by price and then by arrival time, and reports the trades.
 
-I'm building this in stages. Limit, market, immediate-or-cancel, fill-or-kill and post-only orders work today, and so do cancels. Next come order amendments, a replay of Nasdaq ITCH market data, and latency and throughput benchmarks. [ROADMAP.md](ROADMAP.md) has the full list.
+I'm building this in stages. Limit, market, immediate-or-cancel, fill-or-kill and post-only orders work today, and so do cancels and amendments. Next come a replay of Nasdaq ITCH market data, and latency and throughput benchmarks. [ROADMAP.md](ROADMAP.md) has the full list.
 
 ## Example
 
@@ -27,6 +27,11 @@ book.submit(7, Side.SELL, 10052, 20);
 book.submitFok(8, Side.BUY, 10052, 25); // [], only 20 for sale so none of it trades
 book.submitPostOnly(9, Side.BUY, 10052, 5); // false, it would trade with order 7
 book.submitPostOnly(9, Side.BUY, 10051, 5); // true, it rests
+
+book.amend(9, 10051, 3); // Optional[[]], smaller, so it keeps its place
+book.amend(9, 10052, 3); // now it trades with order 7
+// Optional[[Trade[makerId=7, takerId=9, price=10052, quantity=3]]]
+book.amend(9, 10052, 1); // Optional.empty, it already filled
 ```
 
 Order 2 fills first because it has the lower price. The 80 left on order 1 stays in the book until the cancel removes it. Order 6 asks for 50 but only 30 are for sale, so the other 20 are dropped.
@@ -38,6 +43,7 @@ Order 2 fills first because it has the lower price. The 80 left on order 1 stays
 - An immediate-or-cancel order drops whatever it can't fill straight away. A market order is the same thing with the worst legal price as its limit, so both use the limit order matching code.
 - A fill-or-kill order first counts what is for sale (or wanted) at its limit or better. If that covers the full quantity it matches as an immediate-or-cancel order. Otherwise it does nothing.
 - A post-only order is rejected if it would trade on arrival. It is never moved to a different price.
+- An amend sets the price and the unfilled quantity of a resting order. Lowering only the quantity keeps its place in the queue. A new price or a larger quantity cancels the order and submits it again under the same id, so it goes to the back and can trade on arrival. That includes orders that started as post-only, because the book doesn't remember how an order was submitted.
 - Prices are whole ticks stored in a `long`. Floating point can't represent 100.10 exactly, and rounding error could split one price into two levels.
 - A `HashMap` from order id to resting order lets a cancel go straight to the right price level. It then scans that level's queue for the order.
 - Submitting an id that is still in the book throws an exception before any matching happens. An id can be used again once its order has filled or been cancelled.

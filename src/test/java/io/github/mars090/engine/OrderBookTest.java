@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
 
@@ -268,5 +269,90 @@ class OrderBookTest {
         assertThrows(IllegalArgumentException.class, () -> book.submitFok(2, BUY, 99, 0));
         assertThrows(IllegalArgumentException.class, () -> book.submitPostOnly(1, BUY, 100, 5));
         assertThrows(IllegalArgumentException.class, () -> book.submitPostOnly(2, BUY, 100, 0));
+    }
+
+    @Test
+    void amendingToASmallerQuantityKeepsItsPlaceInTheQueue() {
+        book.submit(1, SELL, 100, 10);
+        book.submit(2, SELL, 100, 10);
+
+        assertEquals(Optional.of(List.of()), book.amend(1, 100, 4));
+        assertEquals(14, book.quantityAt(SELL, 100));
+        assertEquals(
+                List.of(new Trade(1, 3, 100, 4), new Trade(2, 3, 100, 1)),
+                book.submit(3, BUY, 100, 5));
+    }
+
+    @Test
+    void amendingToTheSamePriceAndQuantityKeepsItsPlaceInTheQueue() {
+        book.submit(1, SELL, 100, 5);
+        book.submit(2, SELL, 100, 5);
+        book.amend(1, 100, 5);
+
+        assertEquals(List.of(new Trade(1, 3, 100, 5)), book.submit(3, BUY, 100, 5));
+    }
+
+    @Test
+    void amendingToALargerQuantityGoesToTheBackOfTheQueue() {
+        book.submit(1, SELL, 100, 5);
+        book.submit(2, SELL, 100, 5);
+
+        assertEquals(Optional.of(List.of()), book.amend(1, 100, 6));
+        assertEquals(
+                List.of(new Trade(2, 3, 100, 5), new Trade(1, 3, 100, 6)),
+                book.submit(3, BUY, 100, 11));
+    }
+
+    @Test
+    void amendingThePriceGoesToTheBackOfTheNewLevel() {
+        book.submit(1, BUY, 100, 5);
+        book.submit(2, BUY, 99, 5);
+
+        assertEquals(Optional.of(List.of()), book.amend(1, 99, 3));
+        assertEquals(OptionalLong.of(99), book.bestPrice(BUY));
+        assertEquals(
+                List.of(new Trade(2, 3, 99, 5), new Trade(1, 3, 99, 3)),
+                book.submit(3, SELL, 99, 8));
+    }
+
+    @Test
+    void amendingThePriceAcrossTheSpreadTradesAndRestsTheRemainder() {
+        book.submit(1, SELL, 101, 5);
+        book.submit(2, BUY, 99, 8);
+
+        assertEquals(Optional.of(List.of(new Trade(1, 2, 101, 5))), book.amend(2, 101, 8));
+        assertEquals(OptionalLong.empty(), book.bestPrice(SELL));
+        assertEquals(OptionalLong.of(101), book.bestPrice(BUY));
+        assertEquals(3, book.quantityAt(BUY, 101));
+    }
+
+    @Test
+    void amendSetsTheUnfilledQuantityOfAPartlyFilledOrder() {
+        book.submit(1, SELL, 100, 10);
+        book.submit(2, SELL, 100, 10);
+        book.submit(3, BUY, 100, 4);
+
+        book.amend(1, 100, 5);
+        assertEquals(15, book.quantityAt(SELL, 100));
+        assertEquals(List.of(new Trade(1, 4, 100, 5)), book.submit(4, BUY, 100, 5));
+    }
+
+    @Test
+    void amendReturnsEmptyWhenTheOrderIsNotInTheBook() {
+        book.submit(1, SELL, 100, 5);
+        book.submit(2, BUY, 100, 5);
+
+        assertEquals(Optional.empty(), book.amend(1, 100, 3));
+        assertEquals(Optional.empty(), book.amend(99, 100, 3));
+        assertEquals(OptionalLong.empty(), book.bestPrice(SELL));
+    }
+
+    @Test
+    void invalidAmendLeavesTheOrderAlone() {
+        book.submit(1, BUY, 100, 5);
+
+        assertThrows(IllegalArgumentException.class, () -> book.amend(1, 0, 5));
+        assertThrows(IllegalArgumentException.class, () -> book.amend(1, 100, 0));
+        assertEquals(5, book.quantityAt(BUY, 100));
     }
 }
