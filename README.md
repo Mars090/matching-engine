@@ -56,3 +56,5 @@ Needs JDK 21 and Maven.
 ```
 mvn verify
 ```
+
+This also runs the tests. One of them sends 200,000 random orders, cancels and amendments to the book and to a second version that keeps every order in one list and scans it each time. The two have to give the same trades and the same price levels after every step. The random seeds are fixed, so a failure happens again on the next run. If the two disagree, the message says at which seed and step.

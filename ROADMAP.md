@@ -5,7 +5,7 @@
 - [x] Market and immediate-or-cancel orders
 - [x] Fill-or-kill and post-only orders
 - [x] Amend an order: a smaller quantity keeps its place in the queue, any other change loses it
-- [ ] Randomised test that compares the book with a slow, obvious reference version
+- [x] Randomised test that compares the book with a slow, obvious reference version
 - [ ] Depth snapshot of the top N price levels
 - [ ] Command line runner that reads orders from a text file and prints trades
 - [ ] Nasdaq ITCH 5.0 parser for add, execute, cancel, delete and replace messages
