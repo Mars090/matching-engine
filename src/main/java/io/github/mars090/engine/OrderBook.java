@@ -195,7 +195,24 @@ public final class OrderBook {
 
     public long quantityAt(Side side, long price) {
         var queue = levels(side).get(price);
-        return queue == null ? 0 : queue.stream().mapToLong(o -> o.remaining).sum();
+        return queue == null ? 0 : total(queue);
+    }
+
+    /**
+     * The best {@code maxLevels} price levels on one side, best first, or fewer if the side has fewer. The list is a
+     * copy, so later orders don't change it.
+     *
+     * @throws IllegalArgumentException if maxLevels is negative
+     */
+    public List<Level> depth(Side side, int maxLevels) {
+        return levels(side).entrySet().stream()
+                .limit(maxLevels)
+                .map(e -> new Level(e.getKey(), total(e.getValue())))
+                .toList();
+    }
+
+    private static long total(ArrayDeque<Order> queue) {
+        return queue.stream().mapToLong(o -> o.remaining).sum();
     }
 
     private TreeMap<Long, ArrayDeque<Order>> levels(Side side) {

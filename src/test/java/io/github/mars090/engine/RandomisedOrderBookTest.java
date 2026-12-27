@@ -3,6 +3,7 @@ package io.github.mars090.engine;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -85,6 +86,7 @@ class RandomisedOrderBookTest {
     private static void assertSameLevels(ReferenceBook reference, OrderBook book, String where) {
         for (Side side : Side.values()) {
             assertEquals(reference.bestPrice(side), book.bestPrice(side), where);
+            assertEquals(reference.depth(side, 3), book.depth(side, 3), where);
             for (long price = 1; price <= MAX_PRICE; price++) {
                 assertEquals(reference.quantityAt(side, price), book.quantityAt(side, price), where);
             }
@@ -175,6 +177,18 @@ class RandomisedOrderBookTest {
                     .filter(o -> o.side == side && o.price == price)
                     .mapToLong(o -> o.remaining)
                     .sum();
+        }
+
+        List<Level> depth(Side side, int maxLevels) {
+            Comparator<Long> bestFirst = side == Side.BUY ? Comparator.reverseOrder() : Comparator.naturalOrder();
+            return orders.stream()
+                    .filter(o -> o.side == side)
+                    .map(o -> o.price)
+                    .distinct()
+                    .sorted(bestFirst)
+                    .limit(maxLevels)
+                    .map(price -> new Level(price, quantityAt(side, price)))
+                    .toList();
         }
 
         private Order bestMaker(Side takerSide, long limit) {

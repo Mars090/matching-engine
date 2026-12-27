@@ -355,4 +355,36 @@ class OrderBookTest {
         assertThrows(IllegalArgumentException.class, () -> book.amend(1, 100, 0));
         assertEquals(5, book.quantityAt(BUY, 100));
     }
+
+    @Test
+    void depthListsTheBestLevelsFirstOnEachSide() {
+        book.submit(1, BUY, 98, 5);
+        book.submit(2, BUY, 99, 4);
+        book.submit(3, BUY, 99, 3);
+        book.submit(4, BUY, 97, 6);
+        book.submit(5, SELL, 102, 2);
+        book.submit(6, SELL, 101, 1);
+
+        assertEquals(List.of(new Level(99, 7), new Level(98, 5)), book.depth(BUY, 2));
+        assertEquals(List.of(new Level(101, 1), new Level(102, 2)), book.depth(SELL, 10));
+    }
+
+    @Test
+    void depthCanBeEmptyButNotNegative() {
+        assertEquals(List.of(), book.depth(BUY, 5));
+        book.submit(1, BUY, 99, 5);
+
+        assertEquals(List.of(), book.depth(BUY, 0));
+        assertThrows(IllegalArgumentException.class, () -> book.depth(BUY, -1));
+    }
+
+    @Test
+    void depthIsNotChangedByLaterOrders() {
+        book.submit(1, BUY, 99, 5);
+        var before = book.depth(BUY, 1);
+        book.submit(2, SELL, 99, 2);
+
+        assertEquals(List.of(new Level(99, 5)), before);
+        assertEquals(List.of(new Level(99, 3)), book.depth(BUY, 1));
+    }
 }
