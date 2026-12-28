@@ -7,7 +7,7 @@
 - [x] Amend an order: a smaller quantity keeps its place in the queue, any other change loses it
 - [x] Randomised test that compares the book with a slow, obvious reference version
 - [x] Depth snapshot of the top N price levels
-- [ ] Command line runner that reads orders from a text file and prints trades
+- [x] Command line runner that reads orders from a text file and prints trades
 - [ ] Nasdaq ITCH 5.0 parser for add, execute, cancel, delete and replace messages
 - [ ] Replay an ITCH file and rebuild the book for one symbol
 - [ ] Benchmark: throughput, and p50, p99 and p99.9 latency

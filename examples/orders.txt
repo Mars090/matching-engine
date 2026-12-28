@@ -1,0 +1,13 @@
+# type id side price quantity
+limit 1 sell 10050 100
+limit 2 sell 10049 40
+limit 3 buy 10050 60
+
+# amend id price quantity
+amend 1 10050 30
+market 4 buy 50
+
+post-only 5 sell 10052 20
+fok 6 buy 10052 25
+ioc 7 buy 10052 15
+cancel 5

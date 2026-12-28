@@ -40,6 +40,37 @@ book.depth(Side.SELL, 2); // the best two sell prices
 
 Order 2 fills first because it has the lower price. The 80 left on order 1 stays in the book until the cancel removes it. Order 6 asks for 50 but only 30 are for sale, so the other 20 are dropped.
 
+## Run orders from a file
+
+Build it first, then:
+
+```
+java -cp target/classes io.github.mars090.engine.OrderFileRunner examples/orders.txt
+```
+
+It prints one line per trade. For [examples/orders.txt](examples/orders.txt) that is:
+
+```
+Trade[makerId=2, takerId=3, price=10049, quantity=40]
+Trade[makerId=1, takerId=3, price=10050, quantity=20]
+Trade[makerId=1, takerId=4, price=10050, quantity=30]
+Trade[makerId=5, takerId=7, price=10052, quantity=15]
+```
+
+Each line of the file is one of these. Blank lines and lines starting with `#` are skipped.
+
+```
+limit <id> <buy|sell> <price> <quantity>
+ioc <id> <buy|sell> <price> <quantity>
+fok <id> <buy|sell> <price> <quantity>
+post-only <id> <buy|sell> <price> <quantity>
+market <id> <buy|sell> <quantity>
+amend <id> <price> <quantity>
+cancel <id>
+```
+
+A line it can't use stops the run with an error giving the line number. Trades from earlier lines have already been printed by then. A rejected post-only order, or a cancel or amend for an order that isn't in the book, prints nothing.
+
 ## How it works
 
 - Each side is a `TreeMap` from price to a FIFO queue of orders, with the best price first.
