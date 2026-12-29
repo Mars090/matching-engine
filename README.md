@@ -2,7 +2,7 @@
 
 A limit order book and matching engine in Java 21. It takes buy and sell orders for one symbol, matches them by price and then by arrival time, and reports the trades.
 
-I'm building this in stages. Limit, market, immediate-or-cancel, fill-or-kill and post-only orders work today, and so do cancels, amendments and depth snapshots. Next come a replay of Nasdaq ITCH market data, and latency and throughput benchmarks. [ROADMAP.md](ROADMAP.md) has the full list.
+I'm building this in stages. Limit, market, immediate-or-cancel, fill-or-kill and post-only orders work today, and so do cancels, amendments and depth snapshots. There is also a parser for Nasdaq ITCH 5.0 messages, which isn't connected to the book yet. Next come a replay of an ITCH file, and latency and throughput benchmarks. [ROADMAP.md](ROADMAP.md) has the full list.
 
 ## Example
 
@@ -83,6 +83,7 @@ A line it can't use stops the run with an error giving the line number. Trades f
 - Prices are whole ticks stored in a `long`. Floating point can't represent 100.10 exactly, and rounding error could split one price into two levels.
 - A `HashMap` from order id to resting order lets a cancel go straight to the right price level. It then scans that level's queue for the order.
 - Submitting an id that is still in the book throws an exception before any matching happens. An id can be used again once its order has filled or been cancelled.
+- The ITCH parser (`ItchMessage.parse`) takes the bytes of one message and returns an add, execute, cancel, delete or replace, or nothing for message types that don't change the book. A message with the wrong length throws an exception, because it probably means the reader has lost its place in the file. It leaves out the timestamps and the prices on executions.
 - The book is single-threaded, which keeps the order of events deterministic.
 
 ## Build
