@@ -2,7 +2,7 @@
 
 A limit order book and matching engine in Java 21. It takes buy and sell orders for one symbol, matches them by price and then by arrival time, and reports the trades.
 
-I'm building this in stages. Limit, market, immediate-or-cancel, fill-or-kill and post-only orders work today, and so do cancels, amendments and depth snapshots. There is also a parser for Nasdaq ITCH 5.0 messages, which isn't connected to the book yet. Next come a replay of an ITCH file, and latency and throughput benchmarks. [ROADMAP.md](ROADMAP.md) has the full list.
+I'm building this in stages. Limit, market, immediate-or-cancel, fill-or-kill and post-only orders work today, and so do cancels, amendments and depth snapshots. It can also replay a Nasdaq ITCH 5.0 file and rebuild the book for one stock. Next come latency and throughput benchmarks. [ROADMAP.md](ROADMAP.md) has the full list.
 
 ## Example
 
@@ -71,6 +71,33 @@ cancel <id>
 
 A line it can't use stops the run with an error giving the line number. Trades from earlier lines have already been printed by then. A rejected post-only order, or a cancel or amend for an order that isn't in the book, prints nothing.
 
+## Replay a Nasdaq file
+
+Nasdaq publishes some full days of its order feed at https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/. The files are several gigabytes each. Give the replay a file, a stock and a New York time, and it prints the best five prices on each side at that time:
+
+```
+java -cp target/classes io.github.mars090.engine.ItchReplay data/12302019.NASDAQ_ITCH50.gz AAPL 10:30
+```
+
+For Apple at 10:30 on 30 December 2019 that is:
+
+```
+BUY
+Level[price=2863700, quantity=200]
+Level[price=2863600, quantity=100]
+Level[price=2863500, quantity=100]
+Level[price=2863400, quantity=200]
+Level[price=2863300, quantity=206]
+SELL
+Level[price=2864000, quantity=11832]
+Level[price=2864100, quantity=252]
+Level[price=2864200, quantity=317]
+Level[price=2864400, quantity=237]
+Level[price=2864500, quantity=17]
+```
+
+A tick is $0.0001 here, so the best buy price is $286.37. The file can be the `.gz` or unzipped. Hidden orders aren't in the feed, so they aren't in the book either.
+
 ## How it works
 
 - Each side is a `TreeMap` from price to a FIFO queue of orders, with the best price first.
@@ -84,6 +111,7 @@ A line it can't use stops the run with an error giving the line number. Trades f
 - A `HashMap` from order id to resting order lets a cancel go straight to the right price level. It then scans that level's queue for the order.
 - Submitting an id that is still in the book throws an exception before any matching happens. An id can be used again once its order has filled or been cancelled.
 - The ITCH parser (`ItchMessage.parse`) takes the bytes of one message and returns an add, execute, cancel, delete or replace, or nothing for message types that don't change the book. A message with the wrong length throws an exception, because it probably means the reader has lost its place in the file. It leaves out the timestamps and the prices on executions.
+- The replay never matches orders itself. The file already says which orders traded, so each message only adds to, reduces or removes the order it names. A message for an order that isn't in the book, or that takes off more than is left, stops the replay with an error.
 - The book is single-threaded, which keeps the order of events deterministic.
 
 ## Build

@@ -144,11 +144,45 @@ public final class OrderBook {
         }
 
         if (remaining > 0 && restRemainder) {
-            Order order = new Order(id, side, price, remaining);
-            levels(side).computeIfAbsent(price, p -> new ArrayDeque<>()).add(order);
-            resting.put(id, order);
+            rest(id, side, price, remaining);
         }
         return trades;
+    }
+
+    /** Adds an order to the back of its price level without matching it, even if it crosses the other side. */
+    void rest(long id, Side side, long price, long quantity) {
+        validate(id, price, quantity);
+        Order order = new Order(id, side, price, quantity);
+        levels(side).computeIfAbsent(price, p -> new ArrayDeque<>()).add(order);
+        resting.put(id, order);
+    }
+
+    /** Takes quantity off a resting order, wherever it is in the queue, and removes the order once nothing is left. */
+    void reduce(long id, long quantity) {
+        Order order = find(id);
+        if (quantity > order.remaining) {
+            throw new IllegalArgumentException(
+                    "order " + id + " has " + order.remaining + " left, cannot take off " + quantity);
+        }
+        order.remaining -= quantity;
+        if (order.remaining == 0) {
+            cancel(id);
+        }
+    }
+
+    /** Swaps a resting order for a new one on the same side, at the back of the queue, without matching it. */
+    void replace(long oldId, long newId, long price, long quantity) {
+        // rests the new order first, so a bad replace can't lose the old one
+        rest(newId, find(oldId).side, price, quantity);
+        cancel(oldId);
+    }
+
+    private Order find(long id) {
+        Order order = resting.get(id);
+        if (order == null) {
+            throw new IllegalArgumentException("order " + id + " is not in the book");
+        }
+        return order;
     }
 
     /** Removes a resting order. Returns false if it is not in the book, for example because it already filled. */
