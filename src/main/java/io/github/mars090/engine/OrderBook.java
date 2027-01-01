@@ -1,6 +1,5 @@
 package io.github.mars090.engine;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -19,6 +18,9 @@ public final class OrderBook {
         final Side side;
         final long price;
         long remaining;
+        Queue queue;
+        Order previous;
+        Order next;
 
         Order(long id, Side side, long price, long remaining) {
             this.id = id;
@@ -28,8 +30,42 @@ public final class OrderBook {
         }
     }
 
-    private final TreeMap<Long, ArrayDeque<Order>> bids = new TreeMap<>(Comparator.reverseOrder());
-    private final TreeMap<Long, ArrayDeque<Order>> asks = new TreeMap<>();
+    /** The orders at one price, oldest first. The links are in the orders, so removing one needs no search. */
+    private static final class Queue {
+        Order first;
+        Order last;
+
+        void add(Order order) {
+            order.queue = this;
+            order.previous = last;
+            if (last == null) {
+                first = order;
+            } else {
+                last.next = order;
+            }
+            last = order;
+        }
+
+        void remove(Order order) {
+            if (order.previous == null) {
+                first = order.next;
+            } else {
+                order.previous.next = order.next;
+            }
+            if (order.next == null) {
+                last = order.previous;
+            } else {
+                order.next.previous = order.previous;
+            }
+        }
+
+        boolean isEmpty() {
+            return first == null;
+        }
+    }
+
+    private final TreeMap<Long, Queue> bids = new TreeMap<>(Comparator.reverseOrder());
+    private final TreeMap<Long, Queue> asks = new TreeMap<>();
     private final Map<Long, Order> resting = new HashMap<>();
 
     /**
@@ -88,7 +124,7 @@ public final class OrderBook {
         // counts down from quantity because adding up the level sizes could overflow a long
         long needed = quantity;
         for (var queue : crossing(side, price).values()) {
-            for (Order maker : queue) {
+            for (Order maker = queue.first; maker != null; maker = maker.next) {
                 needed -= maker.remaining;
                 if (needed <= 0) {
                     return true;
@@ -99,7 +135,7 @@ public final class OrderBook {
     }
 
     /** The levels an order at this price could trade with, best first. */
-    private NavigableMap<Long, ArrayDeque<Order>> crossing(Side side, long price) {
+    private NavigableMap<Long, Queue> crossing(Side side, long price) {
         return levels(side == Side.BUY ? Side.SELL : Side.BUY).headMap(price, true);
     }
 
@@ -129,13 +165,13 @@ public final class OrderBook {
                 break;
             }
             var queue = best.getValue();
-            Order maker = queue.peek();
+            Order maker = queue.first;
             long filled = Math.min(remaining, maker.remaining);
             trades.add(new Trade(maker.id, id, bestPrice, filled));
             remaining -= filled;
             maker.remaining -= filled;
             if (maker.remaining == 0) {
-                queue.remove();
+                queue.remove(maker);
                 resting.remove(maker.id);
                 if (queue.isEmpty()) {
                     opposite.pollFirstEntry();
@@ -153,7 +189,7 @@ public final class OrderBook {
     void rest(long id, Side side, long price, long quantity) {
         validate(id, price, quantity);
         Order order = new Order(id, side, price, quantity);
-        levels(side).computeIfAbsent(price, p -> new ArrayDeque<>()).add(order);
+        levels(side).computeIfAbsent(price, p -> new Queue()).add(order);
         resting.put(id, order);
     }
 
@@ -191,12 +227,9 @@ public final class OrderBook {
         if (order == null) {
             return false;
         }
-        var levels = levels(order.side);
-        var queue = levels.get(order.price);
-        // shortcut: scans the whole price level, switch to linked lists when cancels at deep levels get slow
-        queue.remove(order);
-        if (queue.isEmpty()) {
-            levels.remove(order.price);
+        order.queue.remove(order);
+        if (order.queue.isEmpty()) {
+            levels(order.side).remove(order.price);
         }
         return true;
     }
@@ -245,11 +278,15 @@ public final class OrderBook {
                 .toList();
     }
 
-    private static long total(ArrayDeque<Order> queue) {
-        return queue.stream().mapToLong(o -> o.remaining).sum();
+    private static long total(Queue queue) {
+        long total = 0;
+        for (Order order = queue.first; order != null; order = order.next) {
+            total += order.remaining;
+        }
+        return total;
     }
 
-    private TreeMap<Long, ArrayDeque<Order>> levels(Side side) {
+    private TreeMap<Long, Queue> levels(Side side) {
         return side == Side.BUY ? bids : asks;
     }
 }

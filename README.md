@@ -2,7 +2,7 @@
 
 A limit order book and matching engine in Java 21. It takes buy and sell orders for one symbol, matches them by price and then by arrival time, and reports the trades.
 
-I'm building this in stages. Limit, market, immediate-or-cancel, fill-or-kill and post-only orders work today, and so do cancels, amendments and depth snapshots. It can also replay a Nasdaq ITCH 5.0 file and rebuild the book for one stock. There is a benchmark for throughput and latency, and next I'll use it to speed up cancels. [ROADMAP.md](ROADMAP.md) has the full list.
+I'm building this in stages. Limit, market, immediate-or-cancel, fill-or-kill and post-only orders work today, and so do cancels, amendments and depth snapshots. It can also replay a Nasdaq ITCH 5.0 file and rebuild the book for one stock. There is a benchmark for throughput and latency, and next I'll use it while cutting memory allocation. [ROADMAP.md](ROADMAP.md) has the full list.
 
 ## Example
 
@@ -106,21 +106,20 @@ java -cp target/classes io.github.mars090.engine.Benchmark
 
 It builds a list of 1,000,000 random limit orders and cancels, the same list every time, and plays it into a new book each time. After 20 plays to warm up the JVM, it does 10 for the throughput and 10 for the latency of each operation. The first 10,000 operations are orders that fill the book. After that, cancels and new orders alternate. About 1 in 11 cancels arrives too late because the order has already filled.
 
-One of eight runs on a shared 2-core cloud machine (Intel Xeon at 2.1 GHz):
+The queue at each price used to be an `ArrayDeque`, which a cancel had to search. Changing it to a linked list gave these results on a shared 2-core cloud machine (Intel Xeon at 2.1 GHz, OpenJDK 21.0.13.1 on Linux):
 
-```
-OpenJDK 64-Bit Server VM 21.0.13.1+2-1-24.04.1-Ubuntu, Linux amd64
-throughput  5,939,558 operations/s
-p50         169 ns
-p99         565 ns
-p99.9       1,433 ns
-```
+| | `ArrayDeque` | Linked list |
+|---|---|---|
+| Operations per second | 4,404,557 | 6,556,429 |
+| p50 | 179 ns | 145 ns |
+| p99 | 757 ns | 605 ns |
+| p99.9 | 3,363 ns | 1,103 ns |
 
-On that machine p99.9 moved between about 800 and 1,600 ns from run to run, and the other figures by up to about 15%. Each latency includes the cost of reading the clock. The next operation starts as soon as the last one finishes, so these are processing times and leave out any time an order would spend waiting in a queue.
+Each figure is the median of five runs, alternating between the two versions because the machine's speed drifts. The `ArrayDeque` version reached about 5,900,000 operations per second on it earlier the same day, so only compare figures within the table. Each latency includes the cost of reading the clock. The next operation starts as soon as the last one finishes, so these are processing times and leave out any time an order would spend waiting in a queue.
 
 ## How it works
 
-- Each side is a `TreeMap` from price to a FIFO queue of orders, with the best price first.
+- Each side is a `TreeMap` from price to a FIFO queue of orders, with the best price first. The queue is a doubly linked list whose links are fields of the orders themselves.
 - A trade happens at the resting order's price, so an aggressive buyer can pay less than their limit.
 - An immediate-or-cancel order drops whatever it can't fill straight away. A market order is the same thing with the worst legal price as its limit, so both use the limit order matching code.
 - A fill-or-kill order first counts what is for sale (or wanted) at its limit or better. If that covers the full quantity it matches as an immediate-or-cancel order. Otherwise it does nothing.
@@ -128,7 +127,7 @@ On that machine p99.9 moved between about 800 and 1,600 ns from run to run, and 
 - An amend sets the price and the unfilled quantity of a resting order. Lowering only the quantity keeps its place in the queue. A new price or a larger quantity cancels the order and submits it again under the same id, so it goes to the back and can trade on arrival. That includes orders that started as post-only, because the book doesn't remember how an order was submitted.
 - A depth snapshot lists the best few prices on one side with the total quantity at each. It adds up the orders at those prices when asked, so it costs more when the queues are long. The list is a copy, so it doesn't change as the book does.
 - Prices are whole ticks stored in a `long`. Floating point can't represent 100.10 exactly, and rounding error could split one price into two levels.
-- A `HashMap` from order id to resting order lets a cancel go straight to the right price level. It then scans that level's queue for the order.
+- A `HashMap` from order id to resting order lets a cancel go straight to the order and unlink it from its queue, however long the queue is. Only a cancel that empties a price level has to look that price up in the `TreeMap`, to remove it.
 - Submitting an id that is still in the book throws an exception before any matching happens. An id can be used again once its order has filled or been cancelled.
 - The ITCH parser (`ItchMessage.parse`) takes the bytes of one message and returns an add, execute, cancel, delete or replace, or nothing for message types that don't change the book. A message with the wrong length throws an exception, because it probably means the reader has lost its place in the file. It leaves out the timestamps and the prices on executions.
 - The replay never matches orders itself. The file already says which orders traded, so each message only adds to, reduces or removes the order it names. A message for an order that isn't in the book, or that takes off more than is left, stops the replay with an error.
