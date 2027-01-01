@@ -2,7 +2,7 @@
 
 A limit order book and matching engine in Java 21. It takes buy and sell orders for one symbol, matches them by price and then by arrival time, and reports the trades.
 
-I'm building this in stages. Limit, market, immediate-or-cancel, fill-or-kill and post-only orders work today, and so do cancels, amendments and depth snapshots. It can also replay a Nasdaq ITCH 5.0 file and rebuild the book for one stock. Next come latency and throughput benchmarks. [ROADMAP.md](ROADMAP.md) has the full list.
+I'm building this in stages. Limit, market, immediate-or-cancel, fill-or-kill and post-only orders work today, and so do cancels, amendments and depth snapshots. It can also replay a Nasdaq ITCH 5.0 file and rebuild the book for one stock. There is a benchmark for throughput and latency, and next I'll use it to speed up cancels. [ROADMAP.md](ROADMAP.md) has the full list.
 
 ## Example
 
@@ -97,6 +97,26 @@ Level[price=2864500, quantity=17]
 ```
 
 A tick is $0.0001 here, so the best buy price is $286.37. The file can be the `.gz` or unzipped. Hidden orders aren't in the feed, so they aren't in the book either.
+
+## Benchmark
+
+```
+java -cp target/classes io.github.mars090.engine.Benchmark
+```
+
+It builds a list of 1,000,000 random limit orders and cancels, the same list every time, and plays it into a new book each time. After 20 plays to warm up the JVM, it does 10 for the throughput and 10 for the latency of each operation. The first 10,000 operations are orders that fill the book. After that, cancels and new orders alternate. About 1 in 11 cancels arrives too late because the order has already filled.
+
+One of eight runs on a shared 2-core cloud machine (Intel Xeon at 2.1 GHz):
+
+```
+OpenJDK 64-Bit Server VM 21.0.13.1+2-1-24.04.1-Ubuntu, Linux amd64
+throughput  5,939,558 operations/s
+p50         169 ns
+p99         565 ns
+p99.9       1,433 ns
+```
+
+On that machine p99.9 moved between about 800 and 1,600 ns from run to run, and the other figures by up to about 15%. Each latency includes the cost of reading the clock. The next operation starts as soon as the last one finishes, so these are processing times and leave out any time an order would spend waiting in a queue.
 
 ## How it works
 
