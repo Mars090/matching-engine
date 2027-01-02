@@ -2,9 +2,7 @@ package io.github.mars090.engine;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -21,6 +19,7 @@ public final class OrderBook {
         Queue queue;
         Order previous;
         Order next;
+        Order nextInBucket;
 
         Order(long id, Side side, long price, long remaining) {
             this.id = id;
@@ -64,9 +63,79 @@ public final class OrderBook {
         }
     }
 
+    /**
+     * Finds resting orders by id. A HashMap would allocate a Long and a node for each order, so this is a hash table
+     * with long keys, and the orders in a bucket link to each other.
+     */
+    private static final class OrderIndex {
+        private Order[] buckets = new Order[16];
+        private int size;
+
+        Order get(long id) {
+            Order order = buckets[bucket(id)];
+            while (order != null && order.id != id) {
+                order = order.nextInBucket;
+            }
+            return order;
+        }
+
+        /** The id must not be in the index already. */
+        void add(Order order) {
+            if (size == buckets.length) {
+                grow();
+            }
+            link(order);
+            size++;
+        }
+
+        /** Returns the removed order, or null if there is none with this id. */
+        Order remove(long id) {
+            int bucket = bucket(id);
+            Order previous = null;
+            Order order = buckets[bucket];
+            while (order != null && order.id != id) {
+                previous = order;
+                order = order.nextInBucket;
+            }
+            if (order == null) {
+                return null;
+            }
+            if (previous == null) {
+                buckets[bucket] = order.nextInBucket;
+            } else {
+                previous.nextInBucket = order.nextInBucket;
+            }
+            size--;
+            return order;
+        }
+
+        private void grow() {
+            Order[] old = buckets;
+            buckets = new Order[old.length * 2];
+            for (Order order : old) {
+                while (order != null) {
+                    Order next = order.nextInBucket;
+                    link(order);
+                    order = next;
+                }
+            }
+        }
+
+        private void link(Order order) {
+            int bucket = bucket(order.id);
+            order.nextInBucket = buckets[bucket];
+            buckets[bucket] = order;
+        }
+
+        private int bucket(long id) {
+            // multiplying by a large odd number and keeping the top bits spreads out ids that follow a pattern
+            return (int) ((id * 0x9E3779B97F4A7C15L) >>> (Long.numberOfLeadingZeros(buckets.length) + 1));
+        }
+    }
+
     private final TreeMap<Long, Queue> bids = new TreeMap<>(Comparator.reverseOrder());
     private final TreeMap<Long, Queue> asks = new TreeMap<>();
-    private final Map<Long, Order> resting = new HashMap<>();
+    private final OrderIndex resting = new OrderIndex();
 
     /**
      * Matches a limit order against the other side, then rests whatever is left.
@@ -147,14 +216,15 @@ public final class OrderBook {
 
     private void validate(long id, long price, long quantity) {
         requirePositive(price, quantity);
-        if (resting.containsKey(id)) {
+        if (resting.get(id) != null) {
             throw new IllegalArgumentException("order " + id + " is already in the book");
         }
     }
 
     private List<Trade> submit(long id, Side side, long price, long quantity, boolean restRemainder) {
         validate(id, price, quantity);
-        List<Trade> trades = new ArrayList<>();
+        // most orders don't trade, so the list is only created for the first trade
+        List<Trade> trades = List.of();
         var opposite = levels(side == Side.BUY ? Side.SELL : Side.BUY);
         long remaining = quantity;
 
@@ -167,6 +237,9 @@ public final class OrderBook {
             var queue = best.getValue();
             Order maker = queue.first;
             long filled = Math.min(remaining, maker.remaining);
+            if (trades.isEmpty()) {
+                trades = new ArrayList<>();
+            }
             trades.add(new Trade(maker.id, id, bestPrice, filled));
             remaining -= filled;
             maker.remaining -= filled;
@@ -190,7 +263,7 @@ public final class OrderBook {
         validate(id, price, quantity);
         Order order = new Order(id, side, price, quantity);
         levels(side).computeIfAbsent(price, p -> new Queue()).add(order);
-        resting.put(id, order);
+        resting.add(order);
     }
 
     /** Takes quantity off a resting order, wherever it is in the queue, and removes the order once nothing is left. */

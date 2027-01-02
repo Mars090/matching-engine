@@ -12,5 +12,5 @@
 - [x] Replay an ITCH file and rebuild the book for one symbol
 - [x] Benchmark: throughput, and p50, p99 and p99.9 latency
 - [x] Replace the per-price queues with linked lists so a cancel takes constant time, with before and after numbers
-- [ ] Cut allocation on the hot path, with before and after numbers
+- [x] Cut allocation on the hot path, with before and after numbers
 - [ ] Write up the design and the benchmark results

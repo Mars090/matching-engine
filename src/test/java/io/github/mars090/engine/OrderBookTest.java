@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.function.LongUnaryOperator;
 import org.junit.jupiter.api.Test;
 
 class OrderBookTest {
@@ -386,5 +387,23 @@ class OrderBookTest {
 
         assertEquals(List.of(new Level(99, 5)), before);
         assertEquals(List.of(new Level(99, 3)), book.depth(BUY, 1));
+    }
+
+    @Test
+    void findsOrdersByIdWhenTheBookHoldsThousands() {
+        // ids that only differ in their high bits, which would all share a bucket without mixing
+        LongUnaryOperator id = i -> (i - 5_000) << 40;
+        for (long i = 0; i < 10_000; i++) {
+            book.submit(id.applyAsLong(i), BUY, 100, 1);
+        }
+        for (long i = 0; i < 10_000; i += 2) {
+            assertTrue(book.cancel(id.applyAsLong(i)));
+        }
+
+        assertEquals(5_000, book.quantityAt(BUY, 100));
+        for (long i = 0; i < 10_000; i++) {
+            assertEquals(i % 2 == 1, book.cancel(id.applyAsLong(i)), "order " + i);
+        }
+        assertEquals(OptionalLong.empty(), book.bestPrice(BUY));
     }
 }

@@ -2,7 +2,7 @@
 
 A limit order book and matching engine in Java 21. It takes buy and sell orders for one symbol, matches them by price and then by arrival time, and reports the trades.
 
-I'm building this in stages. Limit, market, immediate-or-cancel, fill-or-kill and post-only orders work today, and so do cancels, amendments and depth snapshots. It can also replay a Nasdaq ITCH 5.0 file and rebuild the book for one stock. There is a benchmark for throughput and latency, and next I'll use it while cutting memory allocation. [ROADMAP.md](ROADMAP.md) has the full list.
+I'm building this in stages. Limit, market, immediate-or-cancel, fill-or-kill and post-only orders work today, and so do cancels, amendments and depth snapshots. It can also replay a Nasdaq ITCH 5.0 file and rebuild the book for one stock. There is a benchmark for throughput, latency and memory allocation. What's left is writing up the design and the results. [ROADMAP.md](ROADMAP.md) has the full list.
 
 ## Example
 
@@ -104,7 +104,7 @@ A tick is $0.0001 here, so the best buy price is $286.37. The file can be the `.
 java -cp target/classes io.github.mars090.engine.Benchmark
 ```
 
-It builds a list of 1,000,000 random limit orders and cancels, the same list every time, and plays it into a new book each time. After 20 plays to warm up the JVM, it does 10 for the throughput and 10 for the latency of each operation. The first 10,000 operations are orders that fill the book. After that, cancels and new orders alternate. About 1 in 11 cancels arrives too late because the order has already filled.
+It builds a list of 1,000,000 random limit orders and cancels, the same list every time, and plays it into a new book each time. After 20 plays to warm up the JVM, it does 10 for the throughput, 10 for the latency of each operation and one to count the bytes the book allocates. The first 10,000 operations are orders that fill the book. After that, cancels and new orders alternate. About 1 in 11 cancels arrives too late because the order has already filled.
 
 The queue at each price used to be an `ArrayDeque`, which a cancel had to search. Changing it to a linked list gave these results on a shared 2-core cloud machine (Intel Xeon at 2.1 GHz, OpenJDK 21.0.13.1 on Linux):
 
@@ -117,6 +117,18 @@ The queue at each price used to be an `ArrayDeque`, which a cancel had to search
 
 Each figure is the median of five runs, alternating between the two versions because the machine's speed drifts. The `ArrayDeque` version reached about 5,900,000 operations per second on it earlier the same day, so only compare figures within the table. Each latency includes the cost of reading the clock. The next operation starts as soon as the last one finishes, so these are processing times and leave out any time an order would spend waiting in a queue.
 
+After that I cut the memory the book allocates. A profile showed that about half of it was `Long` objects, mostly order ids boxed for the `HashMap` that finds an order by id. I replaced that map with a hash table that has `long` keys. An order that doesn't trade no longer creates an empty trade list either. Measured the same way on another shared 2-core cloud machine (Intel Xeon at 2.6 GHz, same JVM):
+
+| | Before | After |
+|---|---|---|
+| Operations per second | 7,959,481 | 14,649,683 |
+| Bytes allocated per operation | 118.5 | 43.7 |
+| p50 | 136 ns | 91 ns |
+| p99 | 575 ns | 357 ns |
+| p99.9 | 1,054 ns | 649 ns |
+
+What remains is mostly the order objects themselves and a boxed price for each order that rests.
+
 ## How it works
 
 - Each side is a `TreeMap` from price to a FIFO queue of orders, with the best price first. The queue is a doubly linked list whose links are fields of the orders themselves.
@@ -127,7 +139,8 @@ Each figure is the median of five runs, alternating between the two versions bec
 - An amend sets the price and the unfilled quantity of a resting order. Lowering only the quantity keeps its place in the queue. A new price or a larger quantity cancels the order and submits it again under the same id, so it goes to the back and can trade on arrival. That includes orders that started as post-only, because the book doesn't remember how an order was submitted.
 - A depth snapshot lists the best few prices on one side with the total quantity at each. It adds up the orders at those prices when asked, so it costs more when the queues are long. The list is a copy, so it doesn't change as the book does.
 - Prices are whole ticks stored in a `long`. Floating point can't represent 100.10 exactly, and rounding error could split one price into two levels.
-- A `HashMap` from order id to resting order lets a cancel go straight to the order and unlink it from its queue, however long the queue is. Only a cancel that empties a price level has to look that price up in the `TreeMap`, to remove it.
+- A hash table from order id to resting order lets a cancel go straight to the order and unlink it from its queue, however long the queue is. Only a cancel that empties a price level has to look that price up in the `TreeMap`, to remove it.
+- I wrote that hash table myself, because a `HashMap` allocates a `Long` and a node for every order. Orders in the same bucket link to each other through a field, as they do in the price queues. Unlike a `HashMap`, it has no protection against ids chosen to land in the same bucket, which would make lookups slow.
 - Submitting an id that is still in the book throws an exception before any matching happens. An id can be used again once its order has filled or been cancelled.
 - The ITCH parser (`ItchMessage.parse`) takes the bytes of one message and returns an add, execute, cancel, delete or replace, or nothing for message types that don't change the book. A message with the wrong length throws an exception, because it probably means the reader has lost its place in the file. It leaves out the timestamps and the prices on executions.
 - The replay never matches orders itself. The file already says which orders traded, so each message only adds to, reduces or removes the order it names. A message for an order that isn't in the book, or that takes off more than is left, stops the replay with an error.

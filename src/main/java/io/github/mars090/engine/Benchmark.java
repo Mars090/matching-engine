@@ -1,5 +1,7 @@
 package io.github.mars090.engine;
 
+import com.sun.management.ThreadMXBean;
+import java.lang.management.ManagementFactory;
 import java.util.Arrays;
 import java.util.Random;
 
@@ -11,6 +13,8 @@ public final class Benchmark {
     private static final int ROUNDS = 10;
     private static final int MAX_LIVE = 10_000;
     private static final long MID_PRICE = 10_000;
+
+    private static final ThreadMXBean THREADS = (ThreadMXBean) ManagementFactory.getThreadMXBean();
 
     record Operation(boolean isCancel, long id, Side side, long price, long quantity) {}
 
@@ -33,12 +37,14 @@ public final class Benchmark {
         for (int round = 0; round < ROUNDS; round++) {
             timeEach(operations, latencies, round * OPERATIONS);
         }
+        long allocated = allocatedBytes(operations);
         Arrays.sort(latencies);
 
         System.out.printf("%s %s, %s %s%n",
                 System.getProperty("java.vm.name"), System.getProperty("java.vm.version"),
                 System.getProperty("os.name"), System.getProperty("os.arch"));
         System.out.printf("throughput  %,d operations/s%n", Math.round(1e9 * ROUNDS * OPERATIONS / elapsed));
+        System.out.printf("allocation  %.1f bytes/operation%n", (double) allocated / OPERATIONS);
         System.out.printf("p50         %,d ns%n", percentile(latencies, 500));
         System.out.printf("p99         %,d ns%n", percentile(latencies, 990));
         System.out.printf("p99.9       %,d ns%n", percentile(latencies, 999));
@@ -84,6 +90,16 @@ public final class Benchmark {
             apply(book, operations[i]);
             latencies[offset + i] = System.nanoTime() - start;
         }
+    }
+
+    /** How much memory the book allocates for these operations, leaving out the empty book itself. */
+    static long allocatedBytes(Operation[] operations) {
+        OrderBook book = new OrderBook();
+        long start = THREADS.getCurrentThreadAllocatedBytes();
+        for (Operation operation : operations) {
+            apply(book, operation);
+        }
+        return THREADS.getCurrentThreadAllocatedBytes() - start;
     }
 
     static void apply(OrderBook book, Operation operation) {
